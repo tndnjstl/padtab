@@ -30,13 +30,22 @@ macOS Tahoe 에서 사라진 **런치패드**와 **AltTab 식 창 전환기**를
 - 로그인 시 실행
 - 외부 호출: `open padtab://toggle`, `PadTab --toggle`, `PadTab --settings`
 
-## 빌드·설치
+## 설치
 
-Xcode 라이선스 동의 없이 Command Line Tools 로 빌드한다.
+GitHub Releases 의 `PadTab-<버전>.dmg` 를 열고 PadTab 을 Applications 로 끌어 넣은 뒤 실행.
+처음 실행하면 안내 창이 뜬다 — **켜러 가기** 를 누르면 시스템 설정의 해당 목록이 열리고,
+켜야 할 곳이 주황색으로 깜빡인다. 스위치를 켜면 자동으로 다음 단계로 넘어간다.
+로그인 시 자동 실행은 처음 실행 때 켜진다 (설정 → 일반에서 끌 수 있음).
+
+## 개발자용 빌드
+
+Xcode 라이선스 동의 없이 Command Line Tools 로 빌드한다. 개발자 인증서(Apple Development)가
+있으면 그걸로 서명해 다시 빌드해도 권한이 유지된다.
 
 ```bash
 scripts/build-app.sh             # build/PadTab.app
 scripts/build-app.sh --install   # /Applications/PadTab.app 설치 후 실행
+scripts/make-dmg.sh              # build/PadTab-<버전>.dmg
 .build/debug/PadTab --selftest   # 배치 로직 자체 시험 (swift build 후)
 ```
 
@@ -48,7 +57,7 @@ scripts/build-app.sh --install   # /Applications/PadTab.app 설치 후 실행
 | 화면 기록 | 앱 전환기 창 미리보기 (없으면 아이콘으로) |
 | 없음 | 런치패드, 오므리기 제스처, 단축키 |
 
-ad-hoc 서명이라 다시 빌드하면 권한 목록에서 PadTab 을 껐다 켜야 할 수 있다.
+권한은 처음 실행 때 안내 창이 단계별로 도와준다 (메뉴 막대 → 권한 항목으로 다시 열 수 있음).
 
 ## 구조
 

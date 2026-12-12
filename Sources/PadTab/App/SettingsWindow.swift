@@ -183,15 +183,11 @@ private struct SwitcherSettings: View {
             }
             Section("권한") {
                 PermissionRow(title: "손쉬운 사용 (필수)", granted: ax) {
-                    Permissions.requestAccessibility()
-                    Permissions.openAccessibilitySettings()
+                    OnboardingWindowController.shared.show()
                 }
                 PermissionRow(title: "화면 기록 (미리보기용)", granted: screen) {
-                    Permissions.requestScreenRecording()
-                    Permissions.openScreenRecordingSettings()
+                    OnboardingWindowController.shared.show()
                 }
-                Text("PadTab 을 새로 빌드해 바꾸면 권한을 다시 켜야 할 수 있습니다 (목록에서 PadTab 을 껐다 켜기).")
-                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

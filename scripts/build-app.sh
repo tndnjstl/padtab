@@ -62,8 +62,16 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "▶ 서명 (로컬 전용 ad-hoc)"
-codesign --force --deep --sign - --identifier com.tndnjstl.padtab "$APP"
+# 서명: 개발자 인증서가 있으면 그걸로 (다시 빌드해도 서명이 같아 권한이 유지된다), 없으면 ad-hoc
+IDENTITY="${PADTAB_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/ {print $2; exit}')}"
+if [ -n "$IDENTITY" ]; then
+  echo "▶ 서명: $IDENTITY"
+  codesign --force --timestamp=none --sign "$IDENTITY" --identifier com.tndnjstl.padtab "$APP"
+else
+  echo "▶ 서명: ad-hoc (개발자 인증서 없음 — 다시 빌드하면 권한을 다시 켜야 할 수 있음)"
+  codesign --force --sign - --identifier com.tndnjstl.padtab "$APP"
+fi
+codesign --verify --strict "$APP"
 
 echo "✓ $APP"
 

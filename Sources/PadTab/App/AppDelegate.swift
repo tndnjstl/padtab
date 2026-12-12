@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
@@ -28,11 +29,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             .store(in: &cancellables)
 
-        // 처음 실행: 앱 전환기를 쓰려면 손쉬운 사용 권한이 필요하다고 알려준다
-        if settings.switcherEnabled && !Permissions.accessibility
-            && !UserDefaults.standard.bool(forKey: "askedAccessibility") {
-            UserDefaults.standard.set(true, forKey: "askedAccessibility")
-            Permissions.requestAccessibility()
+        // 처음 실행: 로그인 시 자동 실행을 기본으로 켠다 (설정에서 끌 수 있음)
+        let d = UserDefaults.standard
+        if !d.bool(forKey: "didFirstRun") {
+            d.set(true, forKey: "didFirstRun")
+            try? SMAppService.mainApp.register()
+        }
+
+        // 권한이 꺼져 있으면 안내 창 (시스템 설정 위치로 이동 + 켤 곳 깜빡임)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            OnboardingWindowController.shared.showIfNeeded()
         }
     }
 
@@ -135,14 +141,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleLaunchpad() { LaunchpadController.shared.toggle() }
     @objc private func openSettings() { SettingsWindowController.shared.show() }
-    @objc private func openAccessibility() {
-        Permissions.requestAccessibility()
-        Permissions.openAccessibilitySettings()
-    }
-    @objc private func openScreenRecording() {
-        Permissions.requestScreenRecording()
-        Permissions.openScreenRecordingSettings()
-    }
+    @objc private func openAccessibility() { OnboardingWindowController.shared.show() }
+    @objc private func openScreenRecording() { OnboardingWindowController.shared.show() }
 
     @objc private func didWake() {
         if settings.pinchEnabled { PinchDetector.shared.restart() }
@@ -152,7 +152,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let raw = note.object as? String else { return }
         if raw.hasPrefix("debug:") {
             let payload = String(raw.dropFirst(6))
-            DispatchQueue.main.async { LaunchpadController.shared.debugView?.debugCommand(payload) }
+            DispatchQueue.main.async {
+                switch payload {
+                case "guide-ax": OnboardingWindowController.shared.show(); PermissionGuide.shared.start(.accessibility)
+                case "guide-sr": OnboardingWindowController.shared.show(); PermissionGuide.shared.start(.screenRecording)
+                case "guide-stop": PermissionGuide.shared.stop()
+                default: LaunchpadController.shared.debugView?.debugCommand(payload)
+                }
+            }
             return
         }
         guard let command = RemoteCommand(rawValue: raw) else { return }
