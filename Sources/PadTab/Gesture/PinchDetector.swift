@@ -63,6 +63,14 @@ final class PinchDetector {
     private static let stateOffset = 20
     private static let posXOffset = 32
     private static let posYOffset = 36
+    /// 접촉 면적 (진단 기록용)
+    private static let sizeOffset = 48
+
+    /// 트랙패드 맨 가장자리에 걸친 접점 (손바닥·모서리에 반쯤 걸친 손가락).
+    /// 위치가 가장자리 값으로 고정돼 보고되므로 개수에는 넣되 거리 계산에서는 뺀다.
+    private static func isEdge(_ p: SIMD2<Float>) -> Bool {
+        p.y < 0.03 || p.y > 0.97 || p.x < 0.045 || p.x > 1.455
+    }
 
     @discardableResult
     func start() -> Bool {
@@ -191,9 +199,18 @@ final class PinchDetector {
         lastFrameAt = Date()
         guard let data else { return }
         var now: [Int32: SIMD2<Float>] = [:]
+        let recording = rawFrames.count < 600 && UserDefaults.standard.bool(forKey: "gestureLog")
+        var raw: [[Float]] = []
         for i in 0 ..< count {
             let base = data.advanced(by: i * PinchDetector.touchStride)
             let state = base.load(fromByteOffset: PinchDetector.stateOffset, as: Int32.self)
+            if recording {
+                raw.append([Float(base.load(fromByteOffset: PinchDetector.idOffset, as: Int32.self)),
+                            base.load(fromByteOffset: PinchDetector.posXOffset, as: Float.self) * 1.5,
+                            base.load(fromByteOffset: PinchDetector.posYOffset, as: Float.self),
+                            Float(state),
+                            base.load(fromByteOffset: PinchDetector.sizeOffset, as: Float.self)])
+            }
             guard state >= 3 && state <= 5 else { continue }  // 닿는 중 ~ 떼는 중
             let id = base.load(fromByteOffset: PinchDetector.idOffset, as: Int32.self)
             let x = base.load(fromByteOffset: PinchDetector.posXOffset, as: Float.self) * 1.5  // 트랙패드는 가로가 길다
@@ -207,20 +224,20 @@ final class PinchDetector {
             return
         }
         sesMaxN = max(sesMaxN, n)
-        if n >= 3, rawFrames.count < 600, UserDefaults.standard.bool(forKey: "gestureLog") {
-            rawFrames.append(now.map { [Float($0.key), $0.value.x, $0.value.y] })
-        }
+        if recording, !raw.isEmpty { rawFrames.append(raw) }
 
         // 손가락이 다 닿은 프레임에서 기준(가장 벌어짐 / 가장 오므림)을 갱신
-        if n >= fingers {
-            let sp = PinchDetector.spread(Array(now.values))
-            if sp > peakSpread { peakSpread = sp; peakRef = now }
-            if sp < minSpread { minSpread = sp; minRef = now }
+        // 개수는 가장자리 접점까지 세고, 위치 비교는 안쪽 접점만
+        let inner = now.filter { !PinchDetector.isEdge($0.value) }
+        if n >= fingers, inner.count >= 3 {
+            let sp = PinchDetector.spread(Array(inner.values))
+            if sp > peakSpread { peakSpread = sp; peakRef = inner }
+            if sp < minSpread { minSpread = sp; minRef = inner }
         }
         guard !fired, !peakRef.isEmpty else { return }
 
         // 오므리는 중에 손가락 1~2개가 붙거나 떨어져도 남은 손가락끼리 계속 비교
-        let minCommon = max(2, fingers - 2)
+        let minCommon = 3
         let s = Float(max(0, min(1, sensitivity)))
         // 실제 기록: 일부러 오므리면 간격이 20~30% 줄어든다
         let inThreshold: Float = 0.70 + 0.20 * s   // 0.5 → 0.80 (20% 이상 오므리면)
@@ -228,11 +245,11 @@ final class PinchDetector {
         // BTT 처럼 실제로 움직인 거리로도 본다 (트랙패드 세로 = 1 기준). 0.5 → 0.10
         let requiredDrop: Float = 0.15 - 0.10 * s
         var pinched = false
-        if let r = PinchDetector.ratio(peakRef, now, minCommon: minCommon, keep: fingers) {
+        if let r = PinchDetector.ratio(peakRef, inner, minCommon: minCommon, keep: fingers) {
             sesMinRatio = min(sesMinRatio, r)
             if r < inThreshold { pinched = true; sesFired = "오므리기(전체)" }
         }
-        if !pinched, let t = PinchDetector.thumbDistances(peakRef, now, minCommon: minCommon, keep: fingers) {
+        if !pinched, let t = PinchDetector.thumbDistances(peakRef, inner, minCommon: minCommon, keep: fingers) {
             let r = t.cur / t.base
             sesMinThumb = min(sesMinThumb, r)
             sesMaxDrop = max(sesMaxDrop, t.base - t.cur)
@@ -247,7 +264,7 @@ final class PinchDetector {
             DispatchQueue.main.async { self.onPinchIn?() }
             return
         }
-        if let r = PinchDetector.ratio(minRef, now, minCommon: minCommon, keep: fingers) {
+        if let r = PinchDetector.ratio(minRef, inner, minCommon: minCommon, keep: fingers) {
             sesMaxRatio = max(sesMaxRatio, r)
             if r > outThreshold {
                 fired = true; sesFired = "벌리기"
