@@ -132,11 +132,11 @@ final class Switcher {
         switch keyCode {
         case kVK_Tab: step(shift ? -1 : 1)
         case kVK_Escape: cancel()
-        case kVK_Return, kVK_Space: commit()
-        case kVK_LeftArrow: step(-1)
-        case kVK_RightArrow: step(1)
-        case kVK_UpArrow: step(-(view?.perRow ?? 1))
-        case kVK_DownArrow: step(view?.perRow ?? 1)
+        case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Space: commit()
+        case kVK_LeftArrow: showNow(); step(-1)
+        case kVK_RightArrow: showNow(); step(1)
+        case kVK_UpArrow: showNow(); moveRow(-1)
+        case kVK_DownArrow: showNow(); moveRow(1)
         case kVK_ANSI_W: act { WindowInventory.close($0) }
         case kVK_ANSI_M: act { WindowInventory.minimize($0) }
         case kVK_ANSI_Q: act { WindowInventory.quit($0) }
@@ -167,6 +167,29 @@ final class Switcher {
                 self?.view?.updateThumbnail(windowID: id, image: image)
             }
         }
+    }
+
+    /// 위·아래 줄로 (끝 줄에서는 멈춤)
+    private func moveRow(_ dir: Int) {
+        guard isOpen, !entries.isEmpty else { return }
+        let perRow = max(1, view?.perRow ?? 1)
+        let target = selected + dir * perRow
+        if target >= 0 && target < entries.count {
+            selected = target
+        } else if dir > 0 {
+            // 아래 줄이 짧으면 그 줄 마지막으로
+            let lastRowStart = (entries.count - 1) / perRow * perRow
+            if selected < lastRowStart { selected = entries.count - 1 }
+        }
+        view?.selected = selected
+    }
+
+    /// 지연 표시 대기 중이면 바로 띄운다
+    private func showNow() {
+        guard isOpen, let work = showWork, !work.isCancelled else { return }
+        work.cancel()
+        showWork = nil
+        showPanel()
     }
 
     func step(_ delta: Int) {
@@ -231,4 +254,8 @@ final class Switcher {
         view.needsLayout = true
         panel.orderFrontRegardless()
     }
+
+    // 시험용: PadTab --debug "sw-key 125" → 열린 목록에 키를 넣은 것처럼
+    func debugKey(_ keyCode: Int) { handleKeyWhileOpen(keyCode) }
+    var debugSelected: Int { selected }
 }

@@ -157,6 +157,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 case "guide-ax": OnboardingWindowController.shared.show(); PermissionGuide.shared.start(.accessibility)
                 case "guide-sr": OnboardingWindowController.shared.show(); PermissionGuide.shared.start(.screenRecording)
                 case "guide-stop": PermissionGuide.shared.stop()
+                case "sw-open": Switcher.shared.open(reverse: false)
+                case "sw-cancel": Switcher.shared.cancel()
+                case _ where payload.hasPrefix("sw-key "):
+                    if let code = Int(payload.dropFirst(7)) { Switcher.shared.debugKey(code) }
+                    NSLog("PadTab: switcher selected=\(Switcher.shared.debugSelected)")
                 default: LaunchpadController.shared.debugView?.debugCommand(payload)
                 }
             }
