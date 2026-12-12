@@ -105,7 +105,7 @@ final class PermissionGuide {
                          success: false, around: settingsFrame)
         } else {
             overlay.show(target: listArea(of: settingsFrame),
-                         message: "이 목록에서 'PadTab' 스위치를 켜세요\n없으면 아래 + 를 눌러 PadTab 추가\n이미 켜져 있으면 껐다가 다시 켜기",
+                         message: "이 목록에서 'PadTab' 스위치를 켜세요\n켜져 있는데도 안 되면 PadTab 안내 창의\n'PadTab 다시 등록하기' 를 누르세요",
                          success: false, around: settingsFrame)
         }
     }

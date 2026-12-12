@@ -17,6 +17,16 @@ enum Permissions {
         _ = CGRequestScreenCaptureAccess()
     }
 
+    /// 목록에 예전 서명으로 남은 PadTab 항목을 지운다 (켜져 보여도 실제로는 안 되는 경우).
+    /// PadTab 자신의 항목만 지우며, 지운 뒤 다시 요청하면 목록에 새로 올라간다.
+    static func resetOwnEntry(_ service: String) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        task.arguments = ["reset", service, Bundle.main.bundleIdentifier ?? "com.tndnjstl.padtab"]
+        try? task.run()
+        task.waitUntilExit()
+    }
+
     static func openAccessibilitySettings() {
         open("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
     }

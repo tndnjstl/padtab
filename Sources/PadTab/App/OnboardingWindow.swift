@@ -86,6 +86,20 @@ private struct OnboardingView: View {
                         disabled: !ax) { start(.screenRecording) }
             }
 
+            if !allDone {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "questionmark.circle").foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("목록에서 켜져 있는데도 완료가 안 되나요?").font(.callout.bold())
+                        Text("예전 버전으로 등록된 항목이 남아 있는 경우입니다. 아래 버튼이 PadTab 항목만 지우고 새로 등록한 뒤 다시 안내합니다.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Button("PadTab 다시 등록하기") { reregister() }
+                    }
+                }
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.orange.opacity(0.08)))
+            }
+
             Text("런치패드와 트랙패드 오므리기는 권한 없이도 됩니다.")
                 .font(.caption).foregroundStyle(.secondary)
 
@@ -116,6 +130,13 @@ private struct OnboardingView: View {
         ax = Permissions.accessibility
         screen = Permissions.screenRecording
         if PermissionGuide.shared.kind == nil { guiding = nil }
+    }
+
+    private func reregister() {
+        let kind: PermissionKind = Permissions.accessibility ? .screenRecording : .accessibility
+        PermissionGuide.shared.stop()
+        Permissions.resetOwnEntry(kind == .accessibility ? "Accessibility" : "ScreenCapture")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { start(kind) }
     }
 
     private func start(_ kind: PermissionKind) {
