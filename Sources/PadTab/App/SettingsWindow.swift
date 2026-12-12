@@ -120,7 +120,7 @@ private struct GestureSettings: View {
                 Picker("손가락 수", selection: $s.pinchFingers) {
                     Text("3개").tag(3)
                     Text("4개 (엄지 + 세 손가락)").tag(4)
-                    Text("5개").tag(5)
+                    Text("5개 (엄지 + 네 손가락)").tag(5)
                 }
                 .disabled(!s.pinchEnabled)
                 Toggle("벌리면 런치패드 닫기", isOn: $s.spreadToClose).disabled(!s.pinchEnabled)

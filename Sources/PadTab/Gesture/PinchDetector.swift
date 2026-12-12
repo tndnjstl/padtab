@@ -9,8 +9,8 @@ final class PinchDetector {
     var onPinchIn: (() -> Void)?
     var onSpreadOut: (() -> Void)?
 
-    /// 몇 손가락부터 (3~5). 엄지+세 손가락 = 4
-    var fingers = 4
+    /// 몇 손가락부터 (3~5). 기본은 엄지+네 손가락 = 5
+    var fingers = 5
     /// 0(둔함) ~ 1(예민함)
     var sensitivity = 0.5
 

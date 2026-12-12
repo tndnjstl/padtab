@@ -148,7 +148,7 @@ final class Settings: ObservableObject {
         d.register(defaults: [
             "columns": 7, "rows": 5, "iconSize": 88.0, "background": LaunchpadBackground.blur.rawValue,
             "showLabels": true, "iconSpacing": 0.3, "reverseSwipe": true,
-            "pinchEnabled": true, "pinchFingers": 4, "spreadToClose": true, "pinchSensitivity": 0.5,
+            "pinchEnabled": true, "pinchFingers": 5, "spreadToClose": true, "pinchSensitivity": 0.5,
             "switcherEnabled": true, "switcherTrigger": SwitcherTrigger.option.rawValue,
             "switcherThumbnails": true, "switcherAppMode": false, "switcherIncludeMinimized": true, "switcherStayOpen": false,
             "showMenuBarIcon": true,
