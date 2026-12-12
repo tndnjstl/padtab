@@ -1,0 +1,219 @@
+import AppKit
+import Carbon
+
+/// ⌥⇥(또는 ⌘⇥)로 창을 고르는 전환기. 키 가로채기(CGEventTap)에 손쉬운 사용 권한이 필요하다.
+final class Switcher {
+    static let shared = Switcher()
+
+    private(set) var isOpen = false
+    private(set) var tapActive = false
+    private var tap: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
+    private var panel: SwitcherPanel?
+    private var view: SwitcherView?
+    private var entries: [WindowEntry] = []
+    private var selected = 0
+    private var showWork: DispatchWorkItem?
+    private var permissionTimer: Timer?
+
+    private var settings: Settings { Settings.shared }
+
+    private var triggerFlag: CGEventFlags {
+        settings.switcherTrigger == .command ? .maskCommand : .maskAlternate
+    }
+
+    // MARK: 켜고 끄기
+
+    /// 권한이 아직 없으면 생길 때까지 2초마다 다시 시도한다.
+    func start() {
+        applySystemCommandTab()
+        guard tap == nil else { return }
+        if !installTap() {
+            permissionTimer?.invalidate()
+            permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
+                guard let self else { timer.invalidate(); return }
+                if !self.settings.switcherEnabled { timer.invalidate(); return }
+                if Permissions.accessibility, self.installTap() { timer.invalidate() }
+            }
+        }
+    }
+
+    func stop() {
+        permissionTimer?.invalidate()
+        permissionTimer = nil
+        cancel()
+        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+        if let runLoopSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes) }
+        tap = nil
+        runLoopSource = nil
+        tapActive = false
+        PrivateAPI.setSystemCommandTab(enabled: true)
+    }
+
+    /// ⌘⇥ 모드일 때만 시스템 앱 전환기를 끈다.
+    func applySystemCommandTab() {
+        let takeOver = settings.switcherEnabled && settings.switcherTrigger == .command && tapActive
+        PrivateAPI.setSystemCommandTab(enabled: !takeOver)
+    }
+
+    private func installTap() -> Bool {
+        guard Permissions.accessibility else { return false }
+        let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue) |
+            (1 << CGEventType.flagsChanged.rawValue)
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+                                          options: .defaultTap, eventsOfInterest: CGEventMask(mask),
+                                          callback: { _, type, event, _ in
+                                              Switcher.shared.handle(type: type, event: event)
+                                          }, userInfo: nil) else { return false }
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        self.tap = tap
+        runLoopSource = source
+        tapActive = true
+        applySystemCommandTab()
+        return true
+    }
+
+    // MARK: 키 처리 (이벤트 탭 콜백 — 빨리 끝내야 한다)
+
+    private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return Unmanaged.passUnretained(event)
+        }
+        guard settings.switcherEnabled else { return Unmanaged.passUnretained(event) }
+
+        let flags = event.flags
+        let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
+        let trigger = triggerFlag
+        let otherMods: CGEventFlags = trigger == .maskCommand ? [.maskAlternate, .maskControl] : [.maskCommand, .maskControl]
+
+        switch type {
+        case .keyDown:
+            if keyCode == kVK_Tab, flags.contains(trigger), flags.intersection(otherMods).isEmpty {
+                let back = flags.contains(.maskShift)
+                DispatchQueue.main.async {
+                    if self.isOpen { self.step(back ? -1 : 1) } else { self.open(reverse: back) }
+                }
+                return nil
+            }
+            guard isOpen else { return Unmanaged.passUnretained(event) }
+            DispatchQueue.main.async { self.handleKeyWhileOpen(keyCode) }
+            return nil
+        case .keyUp:
+            if isOpen || (keyCode == kVK_Tab && flags.contains(trigger)) { return nil }
+            return Unmanaged.passUnretained(event)
+        case .flagsChanged:
+            if isOpen, !flags.contains(trigger) {
+                DispatchQueue.main.async { self.commit() }
+            }
+            return Unmanaged.passUnretained(event)
+        default:
+            return Unmanaged.passUnretained(event)
+        }
+    }
+
+    private func handleKeyWhileOpen(_ keyCode: Int) {
+        switch keyCode {
+        case kVK_Escape: cancel()
+        case kVK_Return, kVK_Space: commit()
+        case kVK_LeftArrow: step(-1)
+        case kVK_RightArrow: step(1)
+        case kVK_UpArrow: step(-(view?.perRow ?? 1))
+        case kVK_DownArrow: step(view?.perRow ?? 1)
+        case kVK_ANSI_W: act { WindowInventory.close($0) }
+        case kVK_ANSI_M: act { WindowInventory.minimize($0) }
+        case kVK_ANSI_Q: act { WindowInventory.quit($0) }
+        case kVK_ANSI_H: act { WindowInventory.hideApp($0) }
+        default: break
+        }
+    }
+
+    // MARK: 열기·이동·확정
+
+    func open(reverse: Bool) {
+        guard !isOpen else { return }
+        if LaunchpadController.shared.isShown { LaunchpadController.shared.hide(launching: true) }
+        entries = WindowInventory.build(appMode: settings.switcherAppMode,
+                                        includeMinimized: settings.switcherIncludeMinimized)
+        guard !entries.isEmpty else { return }
+        isOpen = true
+        selected = entries.count > 1 ? (reverse ? entries.count - 1 : 1) : 0
+
+        // 빨리 손을 떼면 화면 없이 바로 전환 (깜빡임 방지)
+        let work = DispatchWorkItem { [weak self] in self?.showPanel() }
+        showWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+
+        if settings.switcherThumbnails {
+            let ids = entries.compactMap(\.windowID)
+            Thumbnails.capture(ids: ids, maxSize: CGSize(width: 216, height: 148)) { [weak self] id, image in
+                self?.view?.updateThumbnail(windowID: id, image: image)
+            }
+        }
+    }
+
+    func step(_ delta: Int) {
+        guard isOpen, !entries.isEmpty else { return }
+        let n = entries.count
+        selected = ((selected + delta) % n + n) % n
+        view?.selected = selected
+    }
+
+    func commit() {
+        guard isOpen else { return }
+        let entry = selected < entries.count ? entries[selected] : nil
+        close()
+        if let entry { WindowInventory.focus(entry) }
+    }
+
+    func cancel() {
+        guard isOpen else { return }
+        close()
+    }
+
+    private func close() {
+        isOpen = false
+        showWork?.cancel()
+        showWork = nil
+        panel?.orderOut(nil)
+    }
+
+    private func act(_ action: @escaping (WindowEntry) -> Void) {
+        guard selected < entries.count else { return }
+        action(entries[selected])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.isOpen else { return }
+            self.entries = WindowInventory.build(appMode: self.settings.switcherAppMode,
+                                                 includeMinimized: self.settings.switcherIncludeMinimized)
+            if self.entries.isEmpty { self.cancel(); return }
+            self.selected = min(self.selected, self.entries.count - 1)
+            self.showPanel()
+        }
+    }
+
+    private func showPanel() {
+        guard isOpen else { return }
+        if panel == nil {
+            let p = SwitcherPanel()
+            let v = SwitcherView(frame: .zero)
+            v.onHover = { [weak self] i in self?.selected = i; self?.view?.selected = i }
+            v.onClick = { [weak self] i in self?.selected = i; self?.commit() }
+            p.contentView = v
+            panel = p
+            view = v
+        }
+        guard let panel, let view else { return }
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+        guard let screen else { return }
+        view.showThumbnails = settings.switcherThumbnails
+        view.entries = entries
+        let size = view.preferredSize(maxWidth: screen.visibleFrame.width * 0.9)
+        view.selected = selected
+        let origin = NSPoint(x: screen.frame.midX - size.width / 2, y: screen.frame.midY - size.height / 2)
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        view.needsLayout = true
+        panel.orderFrontRegardless()
+    }
+}
