@@ -82,6 +82,9 @@ private final class DragState {
     var folderArmed = false
     var edgeTimer: Timer?
     var edgeDir = 0
+    /// 자리 바꾸기는 한 칸 위에 잠깐 머물러야 일어난다 (지나가기만 하면 안 밀림)
+    var reorderTimer: Timer?
+    var pendingSlot: Int?
     var lastPoint: CGPoint = .zero
 
     init(id: String, view: IconView, grabOffset: CGSize) {
@@ -557,27 +560,58 @@ final class LaunchpadView: FlippedView, NSSearchFieldDelegate {
         }
         if dir != 0 { return }
 
-        let cp = contentPoint(p)
-        // 다른 아이콘 한가운데 위에 잠깐 머물면 폴더로 합치기
-        if case .app = store.item(d.id), let target = folderTarget(at: cp, excluding: d.id) {
+        // 끌고 있는 아이콘을 다른 아이콘(또는 폴더) 위에 겹치면 → 폴더 만들기 / 폴더에 넣기
+        if case .app = store.item(d.id), let target = folderTarget(at: dragIconCenter(d), excluding: d.id) {
+            cancelPendingReorder(d)
             if d.hoverTarget != target {
                 clearHover(d)
                 d.hoverTarget = target
-                d.hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: false) { [weak self] _ in
+                iconViews[target]?.setFolderTarget(true)
+                d.hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { [weak self] _ in
                     guard let self, let d = self.drag, d.hoverTarget == target else { return }
                     d.folderArmed = true
-                    self.iconViews[target]?.setFolderTarget(true)
                 }
             }
             return
         }
         clearHover(d)
-        reorder(d, at: p)
+        scheduleReorder(d)
+    }
+
+    /// 끌고 있는 아이콘 그림의 가운데 (콘텐츠 좌표)
+    private func dragIconCenter(_ d: DragState) -> CGPoint {
+        grid.iconCenter(cell: contentView.convert(d.view.frame, from: self))
+    }
+
+    /// 끌고 있는 아이콘이 놓일 칸 (지금 쪽 안 번호)
+    private func dragSlot(_ d: DragState) -> Int {
+        let c = dragIconCenter(d)
+        return grid.slot(at: CGPoint(x: c.x - CGFloat(currentPage) * grid.width, y: c.y))
+    }
+
+    private func scheduleReorder(_ d: DragState) {
+        let slot = dragSlot(d)
+        if d.pendingSlot == slot, d.reorderTimer != nil { return }
+        cancelPendingReorder(d)
+        d.pendingSlot = slot
+        d.reorderTimer = Timer.scheduledTimer(withTimeInterval: 0.18, repeats: false) { [weak self] _ in
+            guard let self, let d = self.drag else { return }
+            d.reorderTimer = nil
+            d.pendingSlot = nil
+            self.reorder(d, at: d.lastPoint)
+        }
+    }
+
+    private func cancelPendingReorder(_ d: DragState) {
+        d.reorderTimer?.invalidate()
+        d.reorderTimer = nil
+        d.pendingSlot = nil
     }
 
     private func folderTarget(at cp: CGPoint, excluding id: String) -> String? {
         guard currentPage < store.pages.count else { return nil }
-        let radius = grid.icon * 0.32
+        // 아이콘 그림끼리 절반쯤 겹치면 인정
+        let radius = grid.icon * 0.5
         for (i, item) in store.pages[currentPage].enumerated() where item.id != id {
             let c = grid.iconCenter(cell: grid.cellFrame(page: currentPage, index: i))
             if hypot(cp.x - c.x, cp.y - c.y) < radius { return item.id }
@@ -594,9 +628,7 @@ final class LaunchpadView: FlippedView, NSSearchFieldDelegate {
     }
 
     private func reorder(_ d: DragState, at p: CGPoint) {
-        let cp = contentPoint(p)
-        let local = CGPoint(x: cp.x - CGFloat(currentPage) * grid.width, y: cp.y)
-        let slot = grid.slot(at: local)
+        let slot = dragSlot(d)
         let loc = store.locate(d.id)
         let pageCount = currentPage < store.pages.count ? store.pages[currentPage].count : 0
         let countAfter = pageCount - (loc?.page == currentPage ? 1 : 0)
@@ -611,6 +643,8 @@ final class LaunchpadView: FlippedView, NSSearchFieldDelegate {
         guard let d = drag else { return }
         d.edgeTimer?.invalidate()
         d.hoverTimer?.invalidate()
+        let hadPendingReorder = d.reorderTimer != nil
+        cancelPendingReorder(d)
 
         if let folderID = d.inFolder, let panel = folderPanel, panel.folderItemID == folderID {
             panel.adopt(d.view, for: d.id)
@@ -621,7 +655,12 @@ final class LaunchpadView: FlippedView, NSSearchFieldDelegate {
             return
         }
 
-        if d.folderArmed, let target = d.hoverTarget,
+        // 아이콘 위에 겹쳐서 놓았으면 (잠깐이라도) 폴더로
+        if d.hoverTarget == nil, case .app = store.item(d.id),
+           let t = folderTarget(at: dragIconCenter(d), excluding: d.id) {
+            d.hoverTarget = t
+        }
+        if let target = d.hoverTarget,
            let folderID = store.merge(d.id, into: target, catalog: catalog.apps) {
             iconViews[target]?.setFolderTarget(false)
             // 끌던 아이콘은 폴더 쪽으로 빨려 들어가며 사라진다
@@ -644,7 +683,8 @@ final class LaunchpadView: FlippedView, NSSearchFieldDelegate {
             return
         }
 
-        // 제자리(새 칸)로 내려놓기
+        // 제자리(새 칸)로 내려놓기 — 아직 안 옮겨진 칸이 있으면 먼저 옮긴다
+        if hadPendingReorder { reorder(d, at: d.lastPoint) }
         let frameInContent = contentView.convert(d.view.frame, from: self)
         d.view.removeFromSuperview()
         contentView.addSubview(d.view)
@@ -1041,6 +1081,12 @@ extension LaunchpadView {
                     let target = CGPoint(x: grid.rect.minX + grid.cellW * 2.5, y: grid.rect.minY + grid.cellH * 1.9)
                     updateDrag(d, at: target)
                 }
+            }
+        case "dragover":
+            // 끌고 있는 아이콘을 <쪽> <칸> 아이콘 위에 겹친다
+            if n.count == 2, let d = drag {
+                let cell = convert(grid.cellFrame(page: n[0], index: n[1]), from: contentView)
+                updateDrag(d, at: CGPoint(x: cell.minX + d.grabOffset.width, y: cell.minY + d.grabOffset.height))
             }
         case "drop": endDrag()
         default: break

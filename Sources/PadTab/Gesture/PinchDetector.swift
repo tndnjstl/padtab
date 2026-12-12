@@ -1,4 +1,5 @@
 import AppKit
+import simd
 
 /// 트랙패드 손가락 오므리기/벌리기 감지.
 /// 맥OS 공개 API 로는 시스템 전체 제스처를 받을 수 없어서, 트랙패드 원시 터치를 주는
@@ -35,9 +36,17 @@ final class PinchDetector {
     private var stopFn: StopFn?
 
     // 제스처 상태 (콜백 스레드에서만 만진다)
-    private var baseSpread: Float?
-    private var baseCount = 0
+    /// 손가락 ID → 위치. 다 닿은 프레임 중 가장 벌어졌을 때 / 가장 오므렸을 때
+    private var peakRef: [Int32: SIMD2<Float>] = [:]
+    private var peakSpread: Float = 0
+    private var minRef: [Int32: SIMD2<Float>] = [:]
+    private var minSpread: Float = .greatestFiniteMagnitude
     private var fired = false
+    // 진단 기록용
+    private var sesMaxN = 0
+    private var sesMinRatio: Float = 9
+    private var sesMaxRatio: Float = 0
+    private var sesFired = ""
 
     /// MTTouch 구조체 크기와 위치 (수년간 바뀌지 않은 배치)
     private static let callback: ContactCallback = { _, data, count, _, _ in
@@ -46,6 +55,7 @@ final class PinchDetector {
     }
 
     private static let touchStride = 96
+    private static let idOffset = 16
     private static let stateOffset = 20
     private static let posXOffset = 32
     private static let posYOffset = 36
@@ -97,8 +107,7 @@ final class PinchDetector {
         devices = []
         deviceList = nil
         running = false
-        baseSpread = nil
-        fired = false
+        resetSession()
     }
 
     func restart() {
@@ -106,51 +115,99 @@ final class PinchDetector {
         start()
     }
 
+    private func resetSession() {
+        peakRef = [:]; peakSpread = 0
+        minRef = [:]; minSpread = .greatestFiniteMagnitude
+        fired = false
+        sesMaxN = 0; sesMinRatio = 9; sesMaxRatio = 0; sesFired = ""
+    }
+
+    /// 점들의 무게중심에서 평균 거리
+    private static func spread(_ pts: [SIMD2<Float>]) -> Float {
+        guard pts.count >= 2 else { return 0 }
+        var c = SIMD2<Float>(0, 0)
+        for p in pts { c += p }
+        c /= Float(pts.count)
+        var s: Float = 0
+        for p in pts { s += simd_distance(p, c) }
+        return s / Float(pts.count)
+    }
+
+    /// 기준 프레임과 지금 프레임에 함께 있는 손가락끼리만 비교한 간격 비율
+    private static func ratio(_ ref: [Int32: SIMD2<Float>], _ now: [Int32: SIMD2<Float>], minCommon: Int) -> Float? {
+        var a: [SIMD2<Float>] = [], b: [SIMD2<Float>] = []
+        for (id, p) in now { if let q = ref[id] { a.append(q); b.append(p) } }
+        guard a.count >= minCommon else { return nil }
+        let base = spread(a)
+        guard base > 0.015 else { return nil }
+        return spread(b) / base
+    }
+
     private func handleFrame(_ data: UnsafeMutableRawPointer?, _ count: Int) {
         lastFrameAt = Date()
         guard let data else { return }
-        var xs: [Float] = []
-        var ys: [Float] = []
-        xs.reserveCapacity(count)
+        var now: [Int32: SIMD2<Float>] = [:]
         for i in 0 ..< count {
             let base = data.advanced(by: i * PinchDetector.touchStride)
             let state = base.load(fromByteOffset: PinchDetector.stateOffset, as: Int32.self)
-            guard state == 3 || state == 4 else { continue }  // 닿는 중
-            xs.append(base.load(fromByteOffset: PinchDetector.posXOffset, as: Float.self) * 1.5)  // 트랙패드는 가로가 길다
-            ys.append(base.load(fromByteOffset: PinchDetector.posYOffset, as: Float.self))
+            guard state >= 3 && state <= 5 else { continue }  // 닿는 중 ~ 떼는 중
+            let id = base.load(fromByteOffset: PinchDetector.idOffset, as: Int32.self)
+            let x = base.load(fromByteOffset: PinchDetector.posXOffset, as: Float.self) * 1.5  // 트랙패드는 가로가 길다
+            let y = base.load(fromByteOffset: PinchDetector.posYOffset, as: Float.self)
+            now[id] = SIMD2(x, y)
         }
-        let n = xs.count
+        let n = now.count
         if n == 0 {
-            baseSpread = nil
-            fired = false
+            if sesMaxN >= 3 { logSession() }
+            resetSession()
             return
         }
-        guard n >= fingers else {
-            if !fired { baseSpread = nil }
-            return
-        }
-        let cx = xs.reduce(0, +) / Float(n)
-        let cy = ys.reduce(0, +) / Float(n)
-        var spread: Float = 0
-        for k in 0 ..< n { spread += hypotf(xs[k] - cx, ys[k] - cy) }
-        spread /= Float(n)
+        sesMaxN = max(sesMaxN, n)
 
-        guard let base = baseSpread, baseCount == n else {
-            baseSpread = spread
-            baseCount = n
-            return
+        // 손가락이 다 닿은 프레임에서 기준(가장 벌어짐 / 가장 오므림)을 갱신
+        if n >= fingers {
+            let sp = PinchDetector.spread(Array(now.values))
+            if sp > peakSpread { peakSpread = sp; peakRef = now }
+            if sp < minSpread { minSpread = sp; minRef = now }
         }
-        guard !fired, base > 0.01 else { return }
-        let ratio = spread / base
+        guard !fired, !peakRef.isEmpty else { return }
+
+        // 오므리는 중에 손가락 1~2개가 붙거나 떨어져도 남은 손가락끼리 계속 비교
+        let minCommon = max(2, fingers - 2)
         let s = Float(max(0, min(1, sensitivity)))
-        let inThreshold: Float = 0.60 + 0.18 * s   // 0.5 → 0.69
-        let outThreshold: Float = 1.55 - 0.30 * s  // 0.5 → 1.40
-        if ratio < inThreshold {
-            fired = true
-            DispatchQueue.main.async { self.onPinchIn?() }
-        } else if ratio > outThreshold {
-            fired = true
-            DispatchQueue.main.async { self.onSpreadOut?() }
+        let inThreshold: Float = 0.62 + 0.22 * s   // 0.5 → 0.73 (27% 이상 오므리면)
+        let outThreshold: Float = 1.60 - 0.36 * s  // 0.5 → 1.42
+        if let r = PinchDetector.ratio(peakRef, now, minCommon: minCommon) {
+            sesMinRatio = min(sesMinRatio, r)
+            if r < inThreshold {
+                fired = true; sesFired = "오므리기"
+                DispatchQueue.main.async { self.onPinchIn?() }
+                return
+            }
+        }
+        if let r = PinchDetector.ratio(minRef, now, minCommon: minCommon) {
+            sesMaxRatio = max(sesMaxRatio, r)
+            if r > outThreshold {
+                fired = true; sesFired = "벌리기"
+                DispatchQueue.main.async { self.onSpreadOut?() }
+            }
+        }
+    }
+
+    // MARK: 진단 기록 — `defaults write com.tndnjstl.padtab gestureLog -bool true` 일 때만
+
+    private func logSession() {
+        guard UserDefaults.standard.bool(forKey: "gestureLog") else { return }
+        let line = String(format: "%@ 최대손가락=%d 필요=%d 최대간격=%.3f 최소비율=%.2f 최대비율=%.2f 민감도=%.2f 결과=%@\n",
+                          ISO8601DateFormatter().string(from: Date()), sesMaxN, fingers, peakSpread,
+                          sesMinRatio, sesMaxRatio, sensitivity, sesFired.isEmpty ? "없음" : sesFired)
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/PadTab")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("gesture.log")
+        if let h = try? FileHandle(forWritingTo: url) {
+            h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
+        } else {
+            try? Data(line.utf8).write(to: url)
         }
     }
 }
