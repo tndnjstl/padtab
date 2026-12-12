@@ -26,6 +26,7 @@ final class Switcher {
 
     /// 권한이 아직 없으면 생길 때까지 2초마다 다시 시도한다.
     func start() {
+        FocusHistory.shared.start()
         applySystemCommandTab()
         guard tap == nil else { return }
         if !installTap() {
@@ -39,6 +40,7 @@ final class Switcher {
     }
 
     func stop() {
+        FocusHistory.shared.stop()
         permissionTimer?.invalidate()
         permissionTimer = nil
         cancel()
@@ -309,4 +311,31 @@ final class Switcher {
     // 시험용: PadTab --debug "sw-key 125" → 열린 목록에 키를 넣은 것처럼
     func debugKey(_ keyCode: Int) { handleKeyWhileOpen(keyCode) }
     var debugSelected: Int { selected }
+
+    /// 시험용: 지금 목록과 실제 포커스 상태를 파일로
+    func debugDump(_ tag: String) {
+        var lines = ["[\(tag)] 열림=\(isOpen) 선택=\(selected)"]
+        for (i, e) in entries.enumerated() {
+            lines.append("  \(i) \(e.appName) | \(e.displayTitle.prefix(40)) | wid=\(e.windowID.map(String.init) ?? "-")")
+        }
+        let sys = AXUIElementCreateSystemWide()
+        var app: CFTypeRef?
+        if AXUIElementCopyAttributeValue(sys, kAXFocusedApplicationAttribute as CFString, &app) == .success, let app {
+            let a = app as! AXUIElement
+            var pid: pid_t = 0; AXUIElementGetPid(a, &pid)
+            var win: CFTypeRef?
+            var title = "-", wid = "-"
+            if AXUIElementCopyAttributeValue(a, kAXFocusedWindowAttribute as CFString, &win) == .success, let win {
+                let w = win as! AXUIElement
+                title = WindowInventory.stringAttr(w, kAXTitleAttribute) ?? "-"
+                wid = PrivateAPI.windowID(of: w).map(String.init) ?? "-"
+            }
+            lines.append("  실제포커스: \(NSRunningApplication(processIdentifier: pid)?.localizedName ?? "?") | \(title.prefix(40)) | wid=\(wid)")
+        }
+        lines.append("  맨앞앱(NSWorkspace): \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+        let url = URL(fileURLWithPath: "/tmp/padtab-sw.txt")
+        let text = lines.joined(separator: "\n") + "\n"
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(text.utf8)); try? h.close() }
+        else { try? Data(text.utf8).write(to: url) }
+    }
 }

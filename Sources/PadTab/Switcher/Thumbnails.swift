@@ -10,7 +10,7 @@ enum Thumbnails {
     static func capture(ids: [CGWindowID], maxSize: CGSize, update: @escaping (CGWindowID, NSImage) -> Void) {
         guard Permissions.screenRecording, !ids.isEmpty else { return }
         Task.detached(priority: .userInitiated) {
-            guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return }
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false) else { return }
             var byID: [CGWindowID: SCWindow] = [:]
             for w in content.windows { byID[w.windowID] = w }
             await withTaskGroup(of: Void.self) { group in

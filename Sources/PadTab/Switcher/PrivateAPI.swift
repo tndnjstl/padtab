@@ -25,6 +25,42 @@ enum PrivateAPI {
     private static let postEvent = symbol("SLPSPostEventRecordTo", PostEventFn.self)
     private static let setSymbolicHotKey = symbol("CGSSetSymbolicHotKeyEnabled", SymbolicHotKeyFn.self)
 
+    private typealias MainConnFn = @convention(c) () -> Int32
+    private typealias SpacesForWindowsFn = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    private static let mainConn = symbol("SLSMainConnectionID", MainConnFn.self) ?? symbol("CGSMainConnectionID", MainConnFn.self)
+    private static let spacesForWindows = symbol("SLSCopySpacesForWindows", SpacesForWindowsFn.self)
+        ?? symbol("CGSCopySpacesForWindows", SpacesForWindowsFn.self)
+
+    private typealias RemoteTokenFn = @convention(c) (CFData) -> Unmanaged<AXUIElement>?
+    private static let createWithRemoteToken = symbol("_AXUIElementCreateWithRemoteToken", RemoteTokenFn.self)
+
+    /// 다른 데스크톱에 있는 창의 AX 핸들 찾기 (AltTab 방식).
+    /// 앱의 AX 창 목록에는 지금 데스크톱 창만 나오므로, 원격 토큰으로 요소 번호를 하나씩 대조한다.
+    static func axWindowOnOtherSpace(pid: pid_t, windowID: CGWindowID, limit: UInt64 = 1000) -> AXUIElement? {
+        guard let createWithRemoteToken else { return nil }
+        var token = Data(count: 20)
+        withUnsafeBytes(of: pid) { token.replaceSubrange(0 ..< 4, with: $0) }
+        withUnsafeBytes(of: Int32(0)) { token.replaceSubrange(4 ..< 8, with: $0) }
+        withUnsafeBytes(of: Int32(0x636F_636F)) { token.replaceSubrange(8 ..< 12, with: $0) }
+        for elementID: UInt64 in 0 ..< limit {
+            withUnsafeBytes(of: elementID) { token.replaceSubrange(12 ..< 20, with: $0) }
+            guard let el = createWithRemoteToken(token as CFData)?.takeRetainedValue() else { continue }
+            AXUIElementSetMessagingTimeout(el, 0.05)
+            if windowIDOf(el) == windowID { return el }
+        }
+        return nil
+    }
+
+    private static func windowIDOf(_ el: AXUIElement) -> CGWindowID? { windowID(of: el) }
+
+    /// 창이 어떤 데스크톱(Space)에 속해 있는지. 숨겨진 보조 창은 어느 Space 에도 없다.
+    static func isOnSomeSpace(_ wid: CGWindowID) -> Bool {
+        guard let mainConn, let spacesForWindows else { return false }
+        let arr = [NSNumber(value: wid)] as CFArray
+        guard let res = spacesForWindows(mainConn(), 7, arr)?.takeRetainedValue() as? [NSNumber] else { return false }  // 7 = 모든 Space
+        return !res.isEmpty
+    }
+
     static func windowID(of element: AXUIElement) -> CGWindowID? {
         guard let axGetWindow else { return nil }
         var id: CGWindowID = 0

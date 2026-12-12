@@ -82,7 +82,31 @@ enum WindowInventory {
             seen.insert(wid)
         }
 
-        // 2) 최소화된 창, 가려진(⌘H) 앱의 창
+        // 2) 다른 데스크톱(Space)·전체 화면에 있는 창 — AltTab 처럼 모두 보여 준다
+        let allInfos = (CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        for info in allInfos {
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                  (info[kCGWindowIsOnscreen as String] as? Bool) != true,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+                  let app = appByPID[pid], !app.isHidden,
+                  let wid = info[kCGWindowNumber as String] as? CGWindowID, !seen.contains(wid),
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
+                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDict),
+                  bounds.width >= 100, bounds.height >= 100,
+                  PrivateAPI.isOnSomeSpace(wid) else { continue }
+            let ax = axWindows(pid).first { $0.id == wid }
+            if let ax, !ax.standard || ax.minimized { continue }  // 최소화 창은 아래에서
+            let cgTitle = info[kCGWindowName as String] as? String ?? ""
+            entries.append(WindowEntry(
+                pid: pid, windowID: wid, appName: app.localizedName ?? "앱",
+                icon: app.icon ?? NSWorkspace.shared.icon(forFile: app.bundleURL?.path ?? ""),
+                title: ax?.title ?? cgTitle, axElement: ax?.element, isMinimized: false,
+                isHiddenApp: false, bundleURL: app.bundleURL))
+            seen.insert(wid)
+        }
+
+        // 3) 최소화된 창, 가려진(⌘H) 앱의 창
         if includeMinimized {
             for app in regularApps {
                 let pid = app.processIdentifier
@@ -96,6 +120,20 @@ enum WindowInventory {
                     if let id = w.id { seen.insert(id) }
                 }
             }
+        }
+
+        // 최근에 포커스를 받은 순서로 (기록 없는 창은 화면 겹침 순서대로 뒤에)
+        let history = FocusHistory.shared
+        entries = entries.enumerated().sorted { a, b in
+            let ra = history.rank(a.element.windowID).map { $0 } ?? (100_000 + a.offset)
+            let rb = history.rank(b.element.windowID).map { $0 } ?? (100_000 + b.offset)
+            return ra < rb
+        }.map(\.element)
+        // 지금 포커스된 창이 맨 앞이 아니면(기록이 늦은 경우) 화면 맨 앞 창을 맨 앞으로
+        if let front = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+           let first = entries.first, first.pid != front,
+           let idx = entries.firstIndex(where: { $0.pid == front && !$0.isMinimized }) {
+            entries.insert(entries.remove(at: idx), at: 0)
         }
 
         guard appMode else { return entries }
@@ -165,12 +203,26 @@ enum WindowInventory {
             }
             return
         }
+        FocusHistory.shared.touch(wid)
         if !PrivateAPI.focus(pid: e.pid, windowID: wid) {
             app.activate()
         }
         if let ax = e.axElement {
             AXUIElementPerformAction(ax, kAXRaiseAction as CFString)
             AXUIElementSetAttributeValue(ax, kAXMainAttribute as CFString, kCFBooleanTrue)
+        } else {
+            // 다른 데스크톱의 창: 그 창의 AX 핸들을 찾아 직접 올려야 macOS 가 그 데스크톱으로 넘어간다
+            // (Finder 처럼 지금 데스크톱에도 창이 있는 앱은 앱만 앞으로 와서는 안 넘어감)
+            let pid = e.pid
+            DispatchQueue.global(qos: .userInteractive).async {
+                let ax = PrivateAPI.axWindowOnOtherSpace(pid: pid, windowID: wid)
+                DispatchQueue.main.async {
+                    guard let ax else { return }
+                    AXUIElementPerformAction(ax, kAXRaiseAction as CFString)
+                    AXUIElementSetAttributeValue(ax, kAXMainAttribute as CFString, kCFBooleanTrue)
+                    _ = PrivateAPI.focus(pid: pid, windowID: wid)
+                }
+            }
         }
     }
 
