@@ -62,8 +62,11 @@ final class LaunchpadController: NSObject, LaunchpadViewDelegate, NSWindowDelega
         window.alphaValue = 0
         window.makeKeyAndOrderFront(nil)
         view.focusSearch()
+        view.resetZoom()
+        view.animateIn()
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.18
+            ctx.duration = 0.22
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             window.animator().alphaValue = 1
         }
         isShown = true
@@ -88,12 +91,16 @@ final class LaunchpadController: NSObject, LaunchpadViewDelegate, NSWindowDelega
         view?.prepareForHide()
         store.normalize()
         store.save()
+        view?.animateOut()
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.15
+            ctx.duration = 0.2
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             window.animator().alphaValue = 0
-        }, completionHandler: {
+        }, completionHandler: { [weak self] in
+            guard let self, !self.isShown else { return }
             window.orderOut(nil)
             window.alphaValue = 1
+            self.view?.resetZoom()
         })
     }
 

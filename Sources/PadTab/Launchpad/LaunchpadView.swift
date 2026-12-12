@@ -249,9 +249,9 @@ final class LaunchpadView: FlippedView, NSSearchFieldDelegate {
         }
         if animated {
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.24
+                ctx.duration = Motion.reorderDuration
                 ctx.allowsImplicitAnimation = true
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                ctx.timingFunction = Motion.ease
                 apply()
             }
         } else {
@@ -295,8 +295,8 @@ final class LaunchpadView: FlippedView, NSSearchFieldDelegate {
         let origin = NSPoint(x: -CGFloat(currentPage) * grid.width, y: 0)
         if animated {
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.32
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                ctx.duration = Motion.pageDuration
+                ctx.timingFunction = Motion.ease
                 contentView.animator().setFrameOrigin(origin)
             }
         } else {
@@ -317,6 +317,33 @@ final class LaunchpadView: FlippedView, NSSearchFieldDelegate {
         reloadIcons()
         updateBackground()
     }
+
+    /// 열릴 때: 아이콘들이 살짝 크게 있다가 제자리로 내려앉는다
+    func animateIn() {
+        guard let cl = contentView.layer else { return }
+        let c = CGPoint(x: bounds.midX, y: bounds.midY)
+        let s = CASpringAnimation(keyPath: "transform")
+        s.stiffness = 260; s.damping = 28; s.mass = 1
+        s.duration = s.settlingDuration
+        s.fromValue = Motion.scale(cl, by: 1.08, around: c)
+        s.toValue = CATransform3DIdentity
+        cl.add(s, forKey: "zoom")
+    }
+
+    /// 닫힐 때: 아이콘들이 살짝 커지며 사라진다
+    func animateOut() {
+        guard let cl = contentView.layer else { return }
+        let a = CABasicAnimation(keyPath: "transform")
+        a.fromValue = CATransform3DIdentity
+        a.toValue = Motion.scale(cl, by: 1.06, around: CGPoint(x: bounds.midX, y: bounds.midY))
+        a.duration = 0.2
+        a.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        a.fillMode = .forwards
+        a.isRemovedOnCompletion = false
+        cl.add(a, forKey: "zoom")
+    }
+
+    func resetZoom() { contentView.layer?.removeAnimation(forKey: "zoom") }
 
     func prepareForHide() {
         endDragImmediately()
@@ -760,12 +787,20 @@ final class LaunchpadView: FlippedView, NSSearchFieldDelegate {
         addSubview(panel)
         layoutFolderPanel(panel)
         panel.setJiggle(editing)
-        panel.alphaValue = 0
-        NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.18
-            folderDim.animator().alphaValue = 1
-            panel.animator().alphaValue = 1
+        layoutSubtreeIfNeeded()
+        folderDim.alphaValue = 1
+        if let dl = folderDim.layer { dl.opacity = 0; Motion.fade(dl, to: 1, duration: 0.25) }
+        if let pl = panel.layer, let from = folderIconRect(id) {
+            Motion.zoom(pl, from: from)
+            pl.opacity = 0
+            Motion.fade(pl, to: 1, duration: 0.16)
         }
+    }
+
+    /// 폴더 아이콘 그림의 자리 (이 뷰 레이어 좌표)
+    private func folderIconRect(_ id: String) -> CGRect? {
+        guard let v = iconViews[id], let vl = v.layer, let me = layer, v.window != nil else { return nil }
+        return vl.convert(v.iconRect, to: me)
     }
 
     private func layoutFolderPanel(_ panel: FolderPanelView) {
@@ -787,14 +822,19 @@ final class LaunchpadView: FlippedView, NSSearchFieldDelegate {
         folderPanel = nil
         let done = { [weak self] in
             panel.removeFromSuperview()
-            self?.folderDim.isHidden = true
+            if self?.folderPanel == nil { self?.folderDim.isHidden = true }
         }
-        if animated {
-            NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.16
-                panel.animator().alphaValue = 0
-                folderDim.animator().alphaValue = 0
-            }, completionHandler: done)
+        if animated, let pl = panel.layer {
+            // 폴더 아이콘으로 빨려 들어가며 닫힌다
+            let to = folderIconRect(panel.folderItemID)
+            if let dl = folderDim.layer { Motion.fade(dl, to: 0, duration: 0.24) }
+            if let to {
+                Motion.zoom(pl, from: to, reverse: true, completion: done)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { Motion.fade(pl, to: 0, duration: 0.16) }
+            } else {
+                Motion.fade(pl, to: 0, duration: 0.18)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: done)
+            }
         } else {
             done()
         }
@@ -1122,6 +1162,19 @@ extension LaunchpadView {
                 let origin = convert(CGPoint(x: want.x - off.x, y: want.y - off.y), from: contentView)
                 updateDrag(d, at: CGPoint(x: origin.x + d.grabOffset.width, y: origin.y + d.grabOffset.height))
             }
+        case "freeze":
+            // 폴더 판 애니메이션을 지금 시점에 멈춘다 (unfreeze 로 풀기)
+            if let pl = folderPanel?.layer {
+                let now = pl.convertTime(CACurrentMediaTime(), from: nil)
+                if let ms = n.first, let a = pl.animation(forKey: "zoom") {
+                    pl.speed = 0
+                    pl.timeOffset = a.beginTime + Double(ms) / 1000
+                } else {
+                    pl.timeOffset = now; pl.speed = 0
+                }
+            }
+        case "unfreeze":
+            if let pl = folderPanel?.layer { pl.speed = 1; pl.timeOffset = 0 }
         case "drop": endDrag()
         default: break
         }

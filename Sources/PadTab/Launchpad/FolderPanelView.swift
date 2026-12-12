@@ -9,7 +9,6 @@ final class FolderPanelView: FlippedView, NSTextFieldDelegate {
     private(set) var apps: [String] = []
     var onRename: ((String) -> Void)?
 
-    private let effect = NSVisualEffectView()
     private var cols = 4
     private var cellW: CGFloat = 120
     private var cellH: CGFloat = 130
@@ -28,11 +27,6 @@ final class FolderPanelView: FlippedView, NSTextFieldDelegate {
         layer?.masksToBounds = true
         layer?.backgroundColor = NSColor(white: 0.15, alpha: 0.95).cgColor
 
-        effect.material = .hudWindow
-        effect.blendingMode = .withinWindow
-        effect.state = .active
-        effect.alphaValue = 0.6
-        addSubview(effect)
 
         titleField.stringValue = folder.name
         titleField.isBordered = false
@@ -109,7 +103,6 @@ final class FolderPanelView: FlippedView, NSTextFieldDelegate {
 
     override func layout() {
         super.layout()
-        effect.frame = bounds
         titleField.frame = NSRect(x: 30, y: 26, width: bounds.width - 60, height: 36)
         let visibleH = bounds.height - FolderPanelView.titleHeight - 24
         scrollOffset = max(0, min(scrollOffset, max(0, contentHeight - visibleH)))
@@ -131,7 +124,8 @@ final class FolderPanelView: FlippedView, NSTextFieldDelegate {
         }
         if animated {
             NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.22
+                ctx.duration = Motion.reorderDuration
+                ctx.timingFunction = Motion.ease
                 ctx.allowsImplicitAnimation = true
                 apply()
             }
@@ -173,13 +167,32 @@ final class FolderPanelView: FlippedView, NSTextFieldDelegate {
     // MARK: 이름 바꾸기
 
     func controlTextDidEndEditing(_ obj: Notification) {
+        recenterTitle()
         onRename?(titleField.stringValue)
+    }
+
+    /// 한글 입력기가 글자 속성을 바꿔 넣으면서 가운데 정렬이 풀리는 것을 되돌린다
+    func recenterTitle() {
+        let para = NSMutableParagraphStyle()
+        para.alignment = .center
+        para.lineBreakMode = .byTruncatingTail
+        titleField.attributedStringValue = NSAttributedString(string: titleField.stringValue, attributes: [
+            .font: NSFont.systemFont(ofSize: 26, weight: .semibold),
+            .foregroundColor: NSColor.white,
+            .paragraphStyle: para,
+        ])
+        titleField.alignment = .center
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        titleField.currentEditor()?.alignment = .center
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertNewline(_:)) ||
             commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             window?.makeFirstResponder(nil)
+            recenterTitle()
             onRename?(titleField.stringValue)
             return true
         }

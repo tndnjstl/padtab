@@ -75,6 +75,11 @@ final class IconView: NSView {
         CATransaction.setDisableActions(true)
         let r = iconRect
         iconLayer.bounds = CGRect(origin: .zero, size: r.size)
+        // 그림자 모양을 미리 정해 두면 매 프레임 그림 모양으로 그림자를 다시 계산하지 않는다 (끊김 방지)
+        let inset = r.width * 0.085
+        let shape = CGRect(origin: .zero, size: r.size).insetBy(dx: inset, dy: inset)
+        iconLayer.shadowPath = CGPath(roundedRect: shape, cornerWidth: shape.width * 0.225,
+                                      cornerHeight: shape.width * 0.225, transform: nil)
         iconLayer.position = CGPoint(x: r.midX, y: r.midY)  // 뒤집힌 뷰의 레이어도 뒤집힌 좌표
         highlightLayer.bounds = CGRect(origin: .zero, size: CGSize(width: r.width + 22, height: r.height + 22))
         highlightLayer.position = iconLayer.position
