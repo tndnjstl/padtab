@@ -66,6 +66,17 @@ struct LaunchpadGrid {
                       width: icon + 16, height: icon + (showLabels ? IconView.labelHeight + 16 : 16))
     }
 
+    /// 이 칸 아이콘 위로 끌어온 아이콘(의 가운데)이 들어오면 "폴더 만들기"로 보는 범위.
+    /// 아이콘 그림과 이름을 덮고, 위에서 포물선으로 내려오며 들어와도 잡히도록 위쪽을 넉넉히 둔다.
+    /// extra: 이미 폴더 상태일 때 빠져나가는 여유 (경계에서 깜빡이지 않게)
+    func folderZone(cell: CGRect, extra: CGFloat = 0) -> CGRect {
+        let c = iconCenter(cell: cell)
+        let halfW = min(icon * 0.62, cellW * 0.42) + extra
+        let up = min(icon * 0.8, cellH * 0.55) + extra
+        let down = icon * 0.5 + (showLabels ? IconView.labelHeight + 6 : 0) + extra
+        return CGRect(x: c.x - halfW, y: c.y - up, width: halfW * 2, height: up + down)
+    }
+
     func iconCenter(cell: CGRect) -> CGPoint {
         let top = IconView.iconTop(cellHeight: cellH, iconSize: icon, showLabel: showLabels)
         return CGPoint(x: cell.midX, y: cell.minY + top + icon / 2)
@@ -567,6 +578,7 @@ final class LaunchpadView: FlippedView, NSSearchFieldDelegate {
                 clearHover(d)
                 d.hoverTarget = target
                 iconViews[target]?.setFolderTarget(true)
+                d.view.setMerging(true)
                 d.hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: false) { [weak self] _ in
                     guard let self, let d = self.drag, d.hoverTarget == target else { return }
                     d.folderArmed = true
@@ -594,7 +606,7 @@ final class LaunchpadView: FlippedView, NSSearchFieldDelegate {
         if d.pendingSlot == slot, d.reorderTimer != nil { return }
         cancelPendingReorder(d)
         d.pendingSlot = slot
-        d.reorderTimer = Timer.scheduledTimer(withTimeInterval: 0.18, repeats: false) { [weak self] _ in
+        d.reorderTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
             guard let self, let d = self.drag else { return }
             d.reorderTimer = nil
             d.pendingSlot = nil
@@ -610,19 +622,30 @@ final class LaunchpadView: FlippedView, NSSearchFieldDelegate {
 
     private func folderTarget(at cp: CGPoint, excluding id: String) -> String? {
         guard currentPage < store.pages.count else { return nil }
-        // 아이콘 그림끼리 절반쯤 겹치면 인정
-        let radius = grid.icon * 0.5
-        for (i, item) in store.pages[currentPage].enumerated() where item.id != id {
-            let c = grid.iconCenter(cell: grid.cellFrame(page: currentPage, index: i))
-            if hypot(cp.x - c.x, cp.y - c.y) < radius { return item.id }
+        let page = store.pages[currentPage]
+        // 이미 폴더 상태인 대상은 조금 더 멀리 빼야 풀린다
+        if let cur = drag?.hoverTarget, let i = page.firstIndex(where: { $0.id == cur }),
+           grid.folderZone(cell: grid.cellFrame(page: currentPage, index: i), extra: 16).contains(cp) {
+            return cur
         }
-        return nil
+        var best: (id: String, dist: CGFloat)?
+        for (i, item) in page.enumerated() where item.id != id {
+            let cell = grid.cellFrame(page: currentPage, index: i)
+            guard grid.folderZone(cell: cell).contains(cp) else { continue }
+            let c = grid.iconCenter(cell: cell)
+            let dist = hypot(cp.x - c.x, cp.y - c.y)
+            if best == nil || dist < best!.dist { best = (item.id, dist) }
+        }
+        return best?.id
     }
 
     private func clearHover(_ d: DragState) {
         d.hoverTimer?.invalidate()
         d.hoverTimer = nil
-        if let t = d.hoverTarget { iconViews[t]?.setFolderTarget(false) }
+        if let t = d.hoverTarget {
+            iconViews[t]?.setFolderTarget(false)
+            d.view.setMerging(false)
+        }
         d.hoverTarget = nil
         d.folderArmed = false
     }
@@ -1087,6 +1110,17 @@ extension LaunchpadView {
             if n.count == 2, let d = drag {
                 let cell = convert(grid.cellFrame(page: n[0], index: n[1]), from: contentView)
                 updateDrag(d, at: CGPoint(x: cell.minX + d.grabOffset.width, y: cell.minY + d.grabOffset.height))
+            }
+        case "dragnear":
+            // 끌던 아이콘 가운데를 <쪽> <칸> 아이콘 가운데에서 (dx, dy) 만큼 떨어진 곳에 둔다 (아이콘 크기 % 단위)
+            if n.count == 4, let d = drag {
+                let cell = grid.cellFrame(page: n[0], index: n[1])
+                let c = grid.iconCenter(cell: cell)
+                let want = CGPoint(x: c.x + grid.icon * CGFloat(n[2]) / 100, y: c.y + grid.icon * CGFloat(n[3]) / 100)
+                // 끌던 뷰도 칸 크기이므로, 그 뷰의 아이콘 가운데가 want 에 오게 원점을 맞춘다
+                let off = CGPoint(x: c.x - cell.minX, y: c.y - cell.minY)
+                let origin = convert(CGPoint(x: want.x - off.x, y: want.y - off.y), from: contentView)
+                updateDrag(d, at: CGPoint(x: origin.x + d.grabOffset.width, y: origin.y + d.grabOffset.height))
             }
         case "drop": endDrag()
         default: break

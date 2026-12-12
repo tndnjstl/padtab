@@ -126,18 +126,30 @@ final class IconView: NSView {
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.15)
         iconLayer.transform = on ? CATransform3DMakeScale(1.18, 1.18, 1) : CATransform3DIdentity
+        iconLayer.opacity = 1
         iconLayer.shadowOpacity = on ? 0.5 : 0.25
         iconLayer.shadowRadius = on ? 10 : 4
         CATransaction.commit()
         label.alphaValue = on ? 0 : 1
     }
 
+    /// 끌던 아이콘이 다른 아이콘 위에 올라가 폴더로 들어갈 참일 때
+    func setMerging(_ on: Bool) {
+        guard lifted else { return }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.15)
+        iconLayer.transform = on ? CATransform3DMakeScale(0.95, 0.95, 1) : CATransform3DMakeScale(1.18, 1.18, 1)
+        iconLayer.opacity = on ? 0.8 : 1
+        CATransaction.commit()
+    }
+
     /// 폴더로 합쳐질 대상 표시
     func setFolderTarget(_ on: Bool) {
         CATransaction.begin()
         CATransaction.setAnimationDuration(0.18)
-        highlightLayer.backgroundColor = on ? NSColor.white.withAlphaComponent(0.35).cgColor : NSColor.clear.cgColor
-        highlightLayer.transform = on ? CATransform3DMakeScale(1.12, 1.12, 1) : CATransform3DIdentity
+        highlightLayer.backgroundColor = on ? NSColor.white.withAlphaComponent(0.38).cgColor : NSColor.clear.cgColor
+        highlightLayer.transform = on ? CATransform3DMakeScale(1.25, 1.25, 1) : CATransform3DIdentity
+        iconLayer.transform = on ? CATransform3DMakeScale(0.9, 0.9, 1) : CATransform3DIdentity
         CATransaction.commit()
     }
 
