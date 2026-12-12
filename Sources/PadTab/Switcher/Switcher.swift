@@ -59,7 +59,8 @@ final class Switcher {
     private func installTap() -> Bool {
         guard Permissions.accessibility else { return false }
         let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue) |
-            (1 << CGEventType.flagsChanged.rawValue)
+            (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.leftMouseDown.rawValue) |
+            (1 << CGEventType.rightMouseDown.rawValue)
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
                                           options: .defaultTap, eventsOfInterest: CGEventMask(mask),
                                           callback: { _, type, event, _ in
@@ -99,14 +100,27 @@ final class Switcher {
                 return nil
             }
             guard isOpen else { return Unmanaged.passUnretained(event) }
-            DispatchQueue.main.async { self.handleKeyWhileOpen(keyCode) }
+            let shift = flags.contains(.maskShift)
+            DispatchQueue.main.async { self.handleKeyWhileOpen(keyCode, shift: shift) }
             return nil
         case .keyUp:
             if isOpen || (keyCode == kVK_Tab && flags.contains(trigger)) { return nil }
             return Unmanaged.passUnretained(event)
         case .flagsChanged:
-            if isOpen, !flags.contains(trigger) {
+            // 기본: 수정키를 떼면 그 창으로. 고정 모드면 목록을 그대로 둔다
+            if isOpen, !flags.contains(trigger), !settings.switcherStayOpen {
                 DispatchQueue.main.async { self.commit() }
+            }
+            return Unmanaged.passUnretained(event)
+        case .leftMouseDown, .rightMouseDown:
+            // 고정 모드에서 목록 바깥을 누르면 닫기
+            if isOpen {
+                let p = event.location  // 화면 왼쪽 위 기준
+                DispatchQueue.main.async {
+                    guard let panel = self.panel, panel.isVisible else { return }
+                    let f = PermissionGuide.cocoaRect(CGRect(origin: p, size: CGSize(width: 1, height: 1)))
+                    if !panel.frame.contains(f.origin) { self.cancel() }
+                }
             }
             return Unmanaged.passUnretained(event)
         default:
@@ -114,8 +128,9 @@ final class Switcher {
         }
     }
 
-    private func handleKeyWhileOpen(_ keyCode: Int) {
+    private func handleKeyWhileOpen(_ keyCode: Int, shift: Bool = false) {
         switch keyCode {
+        case kVK_Tab: step(shift ? -1 : 1)
         case kVK_Escape: cancel()
         case kVK_Return, kVK_Space: commit()
         case kVK_LeftArrow: step(-1)
@@ -144,7 +159,7 @@ final class Switcher {
         // 빨리 손을 떼면 화면 없이 바로 전환 (깜빡임 방지)
         let work = DispatchWorkItem { [weak self] in self?.showPanel() }
         showWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (settings.switcherStayOpen ? 0 : 0.12), execute: work)
 
         if settings.switcherThumbnails {
             let ids = entries.compactMap(\.windowID)

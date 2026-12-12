@@ -138,6 +138,8 @@ final class Settings: ObservableObject {
     @Published var switcherThumbnails: Bool { didSet { d.set(switcherThumbnails, forKey: "switcherThumbnails") } }
     @Published var switcherAppMode: Bool { didSet { d.set(switcherAppMode, forKey: "switcherAppMode") } }
     @Published var switcherIncludeMinimized: Bool { didSet { d.set(switcherIncludeMinimized, forKey: "switcherIncludeMinimized") } }
+    /// true: 수정키를 떼도 목록이 남아 있고 ↩·클릭으로 고른다
+    @Published var switcherStayOpen: Bool { didSet { d.set(switcherStayOpen, forKey: "switcherStayOpen") } }
 
     // 일반
     @Published var showMenuBarIcon: Bool { didSet { d.set(showMenuBarIcon, forKey: "showMenuBarIcon") } }
@@ -148,7 +150,7 @@ final class Settings: ObservableObject {
             "showLabels": true, "iconSpacing": 0.3, "reverseSwipe": true,
             "pinchEnabled": true, "pinchFingers": 4, "spreadToClose": true, "pinchSensitivity": 0.5,
             "switcherEnabled": true, "switcherTrigger": SwitcherTrigger.option.rawValue,
-            "switcherThumbnails": true, "switcherAppMode": false, "switcherIncludeMinimized": true,
+            "switcherThumbnails": true, "switcherAppMode": false, "switcherIncludeMinimized": true, "switcherStayOpen": false,
             "showMenuBarIcon": true,
         ])
         columns = d.integer(forKey: "columns")
@@ -168,6 +170,7 @@ final class Settings: ObservableObject {
         switcherThumbnails = d.bool(forKey: "switcherThumbnails")
         switcherAppMode = d.bool(forKey: "switcherAppMode")
         switcherIncludeMinimized = d.bool(forKey: "switcherIncludeMinimized")
+        switcherStayOpen = d.bool(forKey: "switcherStayOpen")
         showMenuBarIcon = d.bool(forKey: "showMenuBarIcon")
         if d.object(forKey: "launchpadHotKey") == nil {
             launchpadHotKey = .defaultLaunchpad

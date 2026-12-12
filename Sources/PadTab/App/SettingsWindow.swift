@@ -176,9 +176,17 @@ private struct SwitcherSettings: View {
                 .disabled(!s.switcherEnabled)
                 Toggle("창 미리보기 (화면 기록 권한 필요)", isOn: $s.switcherThumbnails).disabled(!s.switcherEnabled)
                 Toggle("최소화된 창·가린 앱도 보이기", isOn: $s.switcherIncludeMinimized).disabled(!s.switcherEnabled)
+                Picker("손을 떼면", selection: $s.switcherStayOpen) {
+                    Text("바로 그 창으로 이동 (기본)").tag(false)
+                    Text("목록 고정 — ↩·Space·클릭으로 선택, Esc 로 닫기").tag(true)
+                }
+                .pickerStyle(.radioGroup)
+                .disabled(!s.switcherEnabled)
             }
             Section("쓰는 법") {
-                Text("단축키를 누른 채 ⇥ 로 다음, ⇧⇥ 또는 ← 로 이전, 손을 떼면 그 창으로 이동.\n열린 동안 W 창 닫기 · M 최소화 · H 앱 가리기 · Q 앱 종료 · Esc 취소")
+                Text(s.switcherStayOpen
+                     ? "단축키로 목록을 열면 손을 떼도 남아 있습니다. ⇥·화살표로 고르고 ↩·Space·클릭으로 이동.\n열린 동안 W 창 닫기 · M 최소화 · H 앱 가리기 · Q 앱 종료 · Esc 또는 바깥 클릭으로 닫기"
+                     : "단축키를 누른 채 ⇥ 로 다음, ⇧⇥ 또는 ← 로 이전, 손을 떼면 그 창으로 이동.\n열린 동안 W 창 닫기 · M 최소화 · H 앱 가리기 · Q 앱 종료 · Esc 취소")
                     .font(.callout)
             }
             Section("권한") {
