@@ -87,6 +87,7 @@ final class Switcher {
 
         let flags = event.flags
         let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
+        if isOpen { logEvent(type, keyCode, flags) }
         let trigger = triggerFlag
         let otherMods: CGEventFlags = trigger == .maskCommand ? [.maskAlternate, .maskControl] : [.maskCommand, .maskControl]
 
@@ -101,15 +102,33 @@ final class Switcher {
             }
             guard isOpen else { return Unmanaged.passUnretained(event) }
             let shift = flags.contains(.maskShift)
-            DispatchQueue.main.async { self.handleKeyWhileOpen(keyCode, shift: shift) }
+            DispatchQueue.main.async {
+                // 수정키가 잠깐 풀렸다 들어온 것(카라비너 등)이면 확정하지 않고 계속 고른다
+                self.pendingCommit?.cancel(); self.pendingCommit = nil
+                self.handleKeyWhileOpen(keyCode, shift: shift)
+            }
             return nil
         case .keyUp:
             if isOpen || (keyCode == kVK_Tab && flags.contains(trigger)) { return nil }
             return Unmanaged.passUnretained(event)
         case .flagsChanged:
             // 기본: 수정키를 떼면 그 창으로. 고정 모드면 목록을 그대로 둔다
+            // 단, 다른 키를 누를 때 수정키가 잠깐 풀렸다 다시 눌리는 경우(카라비너 등)가 있어
+            // 바로 확정하지 않고 잠깐 기다린 뒤 실제 키보드 상태로 다시 확인한다
             if isOpen, !flags.contains(trigger), !settings.switcherStayOpen {
-                DispatchQueue.main.async { self.commit() }
+                DispatchQueue.main.async {
+                    self.pendingCommit?.cancel()
+                    let work = DispatchWorkItem { [weak self] in
+                        guard let self, self.isOpen else { return }
+                        self.pendingCommit = nil
+                        if CGEventSource.flagsState(.combinedSessionState).contains(self.triggerFlag) { return }
+                        self.commit()
+                    }
+                    self.pendingCommit = work
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
+                }
+            } else if isOpen, flags.contains(trigger) {
+                DispatchQueue.main.async { self.pendingCommit?.cancel(); self.pendingCommit = nil }
             }
             return Unmanaged.passUnretained(event)
         case .leftMouseDown, .rightMouseDown:
@@ -184,6 +203,36 @@ final class Switcher {
         view?.selected = selected
     }
 
+    /// 수정키를 뗀 뒤 확정 대기
+    private var pendingCommit: DispatchWorkItem?
+
+    /// 진단: `defaults write com.tndnjstl.padtab switcherLog -bool true` 이면
+    /// 목록이 떠 있는 동안 들어온 키 신호를 ~/Library/Logs/PadTab/switcher.log 에 남긴다
+    private func logEvent(_ type: CGEventType, _ keyCode: Int, _ flags: CGEventFlags) {
+        guard UserDefaults.standard.bool(forKey: "switcherLog") else { return }
+        let name: String
+        switch type {
+        case .keyDown: name = "키누름"
+        case .keyUp: name = "키뗌"
+        case .flagsChanged: name = "수정키변화"
+        default: name = "기타(\(type.rawValue))"
+        }
+        var mods: [String] = []
+        if flags.contains(.maskAlternate) { mods.append("⌥") }
+        if flags.contains(.maskCommand) { mods.append("⌘") }
+        if flags.contains(.maskControl) { mods.append("⌃") }
+        if flags.contains(.maskShift) { mods.append("⇧") }
+        if flags.contains(.maskSecondaryFn) { mods.append("fn") }
+        let hw = CGEventSource.flagsState(.hidSystemState).contains(triggerFlag) ? "실제⌥눌림" : "실제⌥안눌림"
+        let line = String(format: "%.3f %@ 키=%d 수정키=%@ %@\n", Date().timeIntervalSince1970, name, keyCode,
+                          mods.joined(), hw)
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/PadTab")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("switcher.log")
+        if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+        else { try? Data(line.utf8).write(to: url) }
+    }
+
     /// 지연 표시 대기 중이면 바로 띄운다
     private func showNow() {
         guard isOpen, let work = showWork, !work.isCancelled else { return }
@@ -212,6 +261,8 @@ final class Switcher {
     }
 
     private func close() {
+        pendingCommit?.cancel()
+        pendingCommit = nil
         isOpen = false
         showWork?.cancel()
         showWork = nil
