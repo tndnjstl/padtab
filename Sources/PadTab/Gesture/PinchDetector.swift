@@ -133,11 +133,18 @@ final class PinchDetector {
         return s / Float(pts.count)
     }
 
-    /// 기준 프레임과 지금 프레임에 함께 있는 손가락끼리만 비교한 간격 비율
-    private static func ratio(_ ref: [Int32: SIMD2<Float>], _ now: [Int32: SIMD2<Float>], minCommon: Int) -> Float? {
-        var a: [SIMD2<Float>] = [], b: [SIMD2<Float>] = []
-        for (id, p) in now { if let q = ref[id] { a.append(q); b.append(p) } }
-        guard a.count >= minCommon else { return nil }
+    /// 기준 프레임과 지금 프레임에 함께 있는 손가락끼리만 비교한 간격 비율.
+    /// 필요한 손가락보다 많이 닿아 있으면 (손바닥 등) 가장 덜 움직인 접점을 뺀다.
+    private static func ratio(_ ref: [Int32: SIMD2<Float>], _ now: [Int32: SIMD2<Float>],
+                              minCommon: Int, keep: Int) -> Float? {
+        var pairs: [(SIMD2<Float>, SIMD2<Float>)] = []
+        for (id, p) in now { if let q = ref[id] { pairs.append((q, p)) } }
+        guard pairs.count >= minCommon else { return nil }
+        if pairs.count > keep {
+            pairs.sort { simd_distance($0.0, $0.1) > simd_distance($1.0, $1.1) }
+            pairs = Array(pairs.prefix(keep))
+        }
+        let a = pairs.map { $0.0 }, b = pairs.map { $0.1 }
         let base = spread(a)
         guard base > 0.015 else { return nil }
         return spread(b) / base
@@ -175,9 +182,10 @@ final class PinchDetector {
         // 오므리는 중에 손가락 1~2개가 붙거나 떨어져도 남은 손가락끼리 계속 비교
         let minCommon = max(2, fingers - 2)
         let s = Float(max(0, min(1, sensitivity)))
-        let inThreshold: Float = 0.62 + 0.22 * s   // 0.5 → 0.73 (27% 이상 오므리면)
-        let outThreshold: Float = 1.60 - 0.36 * s  // 0.5 → 1.42
-        if let r = PinchDetector.ratio(peakRef, now, minCommon: minCommon) {
+        // 실제 기록: 일부러 오므리면 간격이 20~30% 줄어든다
+        let inThreshold: Float = 0.70 + 0.20 * s   // 0.5 → 0.80 (20% 이상 오므리면)
+        let outThreshold: Float = 1.50 - 0.30 * s  // 0.5 → 1.35
+        if let r = PinchDetector.ratio(peakRef, now, minCommon: minCommon, keep: fingers) {
             sesMinRatio = min(sesMinRatio, r)
             if r < inThreshold {
                 fired = true; sesFired = "오므리기"
@@ -185,7 +193,7 @@ final class PinchDetector {
                 return
             }
         }
-        if let r = PinchDetector.ratio(minRef, now, minCommon: minCommon) {
+        if let r = PinchDetector.ratio(minRef, now, minCommon: minCommon, keep: fingers) {
             sesMaxRatio = max(sesMaxRatio, r)
             if r > outThreshold {
                 fired = true; sesFired = "벌리기"
