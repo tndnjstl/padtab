@@ -21,11 +21,21 @@ final class LaunchpadController: NSObject, LaunchpadViewDelegate, NSWindowDelega
     private(set) var isShown = false
     private var prepared = false
     private var lastShownAt = Date.distantPast
+    /// 창을 만든 뒤 데스크톱(Space)이 바뀌었는지.
+    /// 모든 데스크톱용 창이라도 창을 만든 뒤에 새로 만든 데스크톱에는 붙지 않고
+    /// 이전 데스크톱에 뜨는 일이 있어, 다음에 열 때 창을 지금 데스크톱에서 새로 만든다.
+    private var spaceChanged = false
+    private var spaceObserver: NSObjectProtocol?
 
     /// 처음 한 번: 저장된 배치를 읽고 설치된 앱과 맞춘다.
     func prepare() {
         guard !prepared else { return }
         prepared = true
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.spaceChanged = true
+        }
         let settings = Settings.shared
         let catalog = AppCatalog.shared.scan()
         let hidden = Set(settings.hiddenApps)
@@ -51,8 +61,9 @@ final class LaunchpadController: NSObject, LaunchpadViewDelegate, NSWindowDelega
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         guard let screen else { return }
 
-        if window == nil { makeWindow() }
-        guard let window, let view else { return }
+        if window == nil { makeWindow() } else if spaceChanged { remakeWindow() }
+        spaceChanged = false
+        guard var window = self.window, let view = self.view else { return }
         window.setFrame(screen.frame, display: false)
         view.frame = NSRect(origin: .zero, size: screen.frame.size)
         view.prepareForShow()
@@ -61,6 +72,16 @@ final class LaunchpadController: NSObject, LaunchpadViewDelegate, NSWindowDelega
 
         window.alphaValue = 0
         window.makeKeyAndOrderFront(nil)
+        // 그래도 다른 데스크톱에 떴으면 (아직 투명할 때) 지금 데스크톱에서 창을 새로 만들어 다시 띄운다
+        if !window.isOnActiveSpace {
+            remakeWindow()
+            if let fresh = self.window {
+                fresh.setFrame(screen.frame, display: false)
+                fresh.alphaValue = 0
+                fresh.makeKeyAndOrderFront(nil)
+                window = fresh
+            }
+        }
         view.focusSearch()
         view.resetZoom()
         view.animateIn()
@@ -132,6 +153,27 @@ final class LaunchpadController: NSObject, LaunchpadViewDelegate, NSWindowDelega
     }
 
     private func makeWindow() {
+        let w = newPanel()
+        let v = LaunchpadView(store: store)
+        v.delegate = self
+        w.contentView = v
+        window = w
+        view = v
+    }
+
+    /// 지금 데스크톱에서 창만 새로 만들고, 아이콘 화면(view)은 그대로 옮겨 단다.
+    private func remakeWindow() {
+        guard let old = window, let v = view else { makeWindow(); return }
+        old.delegate = nil
+        old.orderOut(nil)
+        old.contentView = nil
+        let w = newPanel()
+        w.contentView = v
+        window = w
+        old.close()
+    }
+
+    private func newPanel() -> LaunchpadWindow {
         let w = LaunchpadWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                 backing: .buffered, defer: false)
         w.becomesKeyOnlyIfNeeded = false
@@ -145,11 +187,7 @@ final class LaunchpadController: NSObject, LaunchpadViewDelegate, NSWindowDelega
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         w.delegate = self
         w.acceptsMouseMovedEvents = true
-        let v = LaunchpadView(store: store)
-        v.delegate = self
-        w.contentView = v
-        window = w
-        view = v
+        return w
     }
 
     // MARK: LaunchpadViewDelegate

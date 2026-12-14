@@ -15,6 +15,9 @@ final class Switcher {
     private var selected = 0
     private var showWork: DispatchWorkItem?
     private var permissionTimer: Timer?
+    /// 창을 만든 뒤 데스크톱이 바뀌면 다음에 열 때 지금 데스크톱에서 새로 만든다 (새로 만든 데스크톱에 안 뜨는 문제)
+    private var spaceChanged = false
+    private var spaceObserver: NSObjectProtocol?
 
     private var settings: Settings { Settings.shared }
 
@@ -27,6 +30,13 @@ final class Switcher {
     /// 권한이 아직 없으면 생길 때까지 2초마다 다시 시도한다.
     func start() {
         FocusHistory.shared.start()
+        if spaceObserver == nil {
+            spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                self?.spaceChanged = true
+            }
+        }
         applySystemCommandTab()
         guard tap == nil else { return }
         if !installTap() {
@@ -284,8 +294,14 @@ final class Switcher {
         }
     }
 
-    private func showPanel() {
+    private func showPanel(retry: Bool = true) {
         guard isOpen else { return }
+        if spaceChanged, let old = panel, !old.isVisible {
+            old.close()
+            panel = nil
+            view = nil
+        }
+        spaceChanged = false
         if panel == nil {
             let p = SwitcherPanel()
             let v = SwitcherView(frame: .zero)
@@ -306,6 +322,14 @@ final class Switcher {
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
         view.needsLayout = true
         panel.orderFrontRegardless()
+        // 그래도 다른 데스크톱에 떴으면 지금 데스크톱에서 새로 만들어 한 번 더
+        if retry, !panel.isOnActiveSpace {
+            panel.orderOut(nil)
+            panel.close()
+            self.panel = nil
+            self.view = nil
+            showPanel(retry: false)
+        }
     }
 
     // 시험용: PadTab --debug "sw-key 125" → 열린 목록에 키를 넣은 것처럼
